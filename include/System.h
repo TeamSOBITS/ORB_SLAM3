@@ -175,6 +175,12 @@ public:
     // You can call this right after TrackMonocular (or stereo or RGBD)
     int GetTrackingState();
     std::vector<MapPoint*> GetTrackedMapPoints();
+
+    // Returns a thread-safe snapshot of every MapPoint (bad ones included; the
+    // ROS2 wrapper filters isBad() itself) in the *active* Atlas map. This is
+    // the same full set Pangolin's Map Viewer draws, unlike
+    // GetTrackedMapPoints() which only returns points seen in the last frame.
+    std::vector<MapPoint*> GetAllMapPoints();
     std::vector<cv::KeyPoint> GetTrackedKeyPointsUn();
 
     // For debugging
