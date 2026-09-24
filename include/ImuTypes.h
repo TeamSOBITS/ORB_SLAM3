@@ -40,7 +40,8 @@ namespace ORB_SLAM3
 namespace IMU
 {
 
-const float GRAVITY_VALUE=9.81;
+// Int-Ball2 (ISS microgravity): original value 9.81, see ImuTypes.h.orig
+const float GRAVITY_VALUE=0.0;
 
 //IMU measurement (gyro, accelerometer and timestamp)
 class Point
