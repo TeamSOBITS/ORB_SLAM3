@@ -313,6 +313,8 @@ void Atlas::PreSave()
             return elem1->GetId() < elem2->GetId();
         }
     };
+    // Cleared first so that saving more than once does not duplicate maps.
+    mvpBackupMaps.clear();
     std::copy(mspMaps.begin(), mspMaps.end(), std::back_inserter(mvpBackupMaps));
     sort(mvpBackupMaps.begin(), mvpBackupMaps.end(), compFunctor());
 

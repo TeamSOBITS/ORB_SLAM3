@@ -21,6 +21,7 @@
 #include "System.h"
 #include "Converter.h"
 #include <thread>
+#include <chrono>
 #include <pangolin/pangolin.h>
 #include <iomanip>
 #include <openssl/md5.h>
@@ -167,6 +168,7 @@ System::System(const string &strVocFile, const string &strSettingsFile, const eS
         //cout << "KF in DB: " << mpKeyFrameDatabase->mnNumKFs << "; words: " << mpKeyFrameDatabase->mnNumWords << endl;
 
         loadedAtlas = true;
+        mbLoadedAtlas = true;
 
         mpAtlas->CreateNewMap();
 
@@ -1406,7 +1408,7 @@ void System::InsertTrackTime(double& time)
 }
 #endif
 
-void System::SaveAtlas(int type){
+bool System::SaveAtlas(int type){
     if(!mStrSaveAtlasToFile.empty())
     {
         //clock_t start = clock();
@@ -1414,7 +1416,9 @@ void System::SaveAtlas(int type){
         // Save the current session
         mpAtlas->PreSave();
 
-        string pathSaveFileName = "./";
+        // Relative names stay relative to the working directory; absolute
+        // paths (used by SaveMap) are kept as they are.
+        string pathSaveFileName = (mStrSaveAtlasToFile[0] == '/') ? "" : "./";
         pathSaveFileName = pathSaveFileName.append(mStrSaveAtlasToFile);
         pathSaveFileName = pathSaveFileName.append(".osa");
 
@@ -1439,13 +1443,125 @@ void System::SaveAtlas(int type){
             cout << "Starting to write the save binary file" << endl;
             std::remove(pathSaveFileName.c_str());
             std::ofstream ofs(pathSaveFileName, std::ios::binary);
-            boost::archive::binary_oarchive oa(ofs);
-            oa << strVocabularyName;
-            oa << strVocabularyChecksum;
-            oa << mpAtlas;
+            if(!ofs.good())
+            {
+                cerr << "Cannot open " << pathSaveFileName << " for writing" << endl;
+                return false;
+            }
+            {
+                boost::archive::binary_oarchive oa(ofs);
+                oa << strVocabularyName;
+                oa << strVocabularyChecksum;
+                oa << mpAtlas;
+            }
+            ofs.close();
+            if(ofs.fail())
+            {
+                cerr << "Failed to write " << pathSaveFileName << endl;
+                return false;
+            }
             cout << "End to write save binary file" << endl;
         }
+        return true;
     }
+    return false;
+}
+
+bool System::SaveMap(const string &pathNoExt, string &err)
+{
+    if(pathNoExt.empty())
+    {
+        err = "empty map path";
+        return false;
+    }
+
+    Map* pActiveMap = mpAtlas->GetCurrentMap();
+    if(!pActiveMap || pActiveMap->KeyFramesInMap() == 0)
+    {
+        // Atlas::PreSave() would mark an empty active map as bad.
+        err = "the active map has no KeyFrames yet";
+        return false;
+    }
+
+    // Pause Local Mapping (it stops only once its KeyFrame queue is empty) and
+    // wait for a running global BA to finish, so the map is not modified
+    // while it is serialized. If it is already stopped (localization mode),
+    // leave it stopped afterwards.
+    const bool bWasStopped = mpLocalMapper->isStopped() || mpLocalMapper->stopRequested();
+    mpLocalMapper->RequestStop();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while(!mpLocalMapper->isStopped() || mpLoopCloser->isRunningGBA())
+    {
+        if(mpLocalMapper->isFinished() || std::chrono::steady_clock::now() > deadline)
+        {
+            if(!bWasStopped)
+                mpLocalMapper->Release();
+            err = "timed out waiting for Local Mapping / global BA to pause";
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    bool ok;
+    {
+        unique_lock<mutex> lock(mpAtlas->GetCurrentMap()->mMutexMapUpdate);
+        const string strPrevSave = mStrSaveAtlasToFile;
+        mStrSaveAtlasToFile = pathNoExt;
+        Verbose::PrintMess("Atlas saving to file " + pathNoExt + ".osa", Verbose::VERBOSITY_NORMAL);
+        ok = SaveAtlas(FileType::BINARY_FILE);
+        mStrSaveAtlasToFile = strPrevSave;
+    }
+    if(!bWasStopped)
+        mpLocalMapper->Release();
+
+    if(!ok)
+        err = "failed to write " + pathNoExt + ".osa";
+    return ok;
+}
+
+bool System::LocalizeInLoadedMap(string &err)
+{
+    if(!mbLoadedAtlas)
+    {
+        err = "no map was loaded (System.LoadAtlasFromFile is not set in the settings file)";
+        return false;
+    }
+
+    // The constructor made a new, empty map current after loading; use the
+    // loaded map with the most KeyFrames instead.
+    Map* pEmptyMap = mpAtlas->GetCurrentMap();
+    Map* pBestMap = nullptr;
+    for(Map* pMap : mpAtlas->GetAllMaps())
+    {
+        if(!pMap || pMap == pEmptyMap || pMap->IsBad())
+            continue;
+        if(!pBestMap || pMap->KeyFramesInMap() > pBestMap->KeyFramesInMap())
+            pBestMap = pMap;
+    }
+    if(!pBestMap || pBestMap->KeyFramesInMap() == 0)
+    {
+        err = "the loaded atlas has no map with KeyFrames";
+        return false;
+    }
+
+    mpAtlas->ChangeMap(pBestMap);
+    if(pEmptyMap && pEmptyMap != pBestMap && pEmptyMap->KeyFramesInMap() == 0)
+    {
+        mpAtlas->SetMapBad(pEmptyMap);
+        mpAtlas->RemoveBadMaps();
+    }
+
+    // Start lost so that the first frames relocalize in the loaded map.
+    mpTracker->mState = Tracking::LOST;
+
+    // Stops Local Mapping and sets Tracking to localization only before the
+    // next Track*() call.
+    ActivateLocalizationMode();
+
+    cout << "Localization in loaded map " << pBestMap->GetId() << " ("
+         << pBestMap->KeyFramesInMap() << " KeyFrames, "
+         << pBestMap->MapPointsInMap() << " MapPoints)" << endl;
+    return true;
 }
 
 bool System::LoadAtlas(int type)
@@ -1453,7 +1569,7 @@ bool System::LoadAtlas(int type)
     string strFileVoc, strVocChecksum;
     bool isRead = false;
 
-    string pathLoadFileName = "./";
+    string pathLoadFileName = (mStrLoadAtlasFromFile[0] == '/') ? "" : "./";
     pathLoadFileName = pathLoadFileName.append(mStrLoadAtlasFromFile);
     pathLoadFileName = pathLoadFileName.append(".osa");
 

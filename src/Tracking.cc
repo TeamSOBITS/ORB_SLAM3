@@ -1815,7 +1815,17 @@ void Tracking::Track()
         cout << "ERROR: There is not an active map in the atlas" << endl;
     }
 
-    if(mState!=NO_IMAGES_YET)
+    if(mbOnlyTracking && mState!=NO_IMAGES_YET &&
+       (mLastFrame.mTimeStamp>mCurrentFrame.mTimeStamp || mCurrentFrame.mTimeStamp>mLastFrame.mTimeStamp+1.0))
+    {
+        // Localization mode (map is fixed): a timestamp jump / rewind must
+        // not reset or create maps. Drop the motion prior and relocalize.
+        unique_lock<mutex> lock(mMutexImuQueue);
+        mlQueueImuData.clear();
+        mbVelocity = false;
+        mState = LOST;
+    }
+    else if(mState!=NO_IMAGES_YET)
     {
         if(mLastFrame.mTimeStamp>mCurrentFrame.mTimeStamp)
         {
@@ -2141,6 +2151,14 @@ void Tracking::Track()
 
         if(bOK)
             mState = OK;
+        else if (mbOnlyTracking)
+        {
+            // Localization mode (map is fixed): relocalize against the map
+            // from the next frame on.
+            if(mState != LOST)
+                Verbose::PrintMess("Localization: track lost, relocalizing...", Verbose::VERBOSITY_NORMAL);
+            mState = LOST;
+        }
         else if (mState == OK)
         {
             if (mSensor == System::IMU_MONOCULAR || mSensor == System::IMU_STEREO || mSensor == System::IMU_RGBD)
@@ -2164,7 +2182,7 @@ void Tracking::Track()
         }
 
         // Save frame if recent relocalization, since they are used for IMU reset (as we are making copy, it shluld be once mCurrFrame is completely modified)
-        if((mCurrentFrame.mnId<(mnLastRelocFrameId+mnFramesToResetIMU)) && (mCurrentFrame.mnId > mnFramesToResetIMU) &&
+        if(!mbOnlyTracking && (mCurrentFrame.mnId<(mnLastRelocFrameId+mnFramesToResetIMU)) && (mCurrentFrame.mnId > mnFramesToResetIMU) &&
            (mSensor == System::IMU_MONOCULAR || mSensor == System::IMU_STEREO || mSensor == System::IMU_RGBD) && pCurrentMap->isImuInitialized())
         {
             // TODO check this situation
@@ -2268,7 +2286,9 @@ void Tracking::Track()
         }
 
         // Reset if the camera get lost soon after initialization
-        if(mState==LOST)
+        // (mapping mode only: in localization mode the map is fixed and the
+        // next frames keep relocalizing against it)
+        if(mState==LOST && !mbOnlyTracking)
         {
             if(pCurrentMap->KeyFramesInMap()<=10)
             {
@@ -2859,7 +2879,9 @@ bool Tracking::TrackWithMotionModel()
     // Create "visual odometry" points if in Localization Mode
     UpdateLastFrame();
 
-    if (mpAtlas->isImuInitialized() && (mCurrentFrame.mnId>mnLastRelocFrameId+mnFramesToResetIMU))
+    // Not in localization mode: it creates no KeyFrames, so the IMU
+    // prediction (which needs the last KeyFrame) is not available there.
+    if (mpAtlas->isImuInitialized() && !mbOnlyTracking && (mCurrentFrame.mnId>mnLastRelocFrameId+mnFramesToResetIMU))
     {
         // Predict state with IMU if it is initialized and it doesnt need reset
         PredictStateIMU();
@@ -2967,7 +2989,9 @@ bool Tracking::TrackLocalMap()
         }
 
     int inliers;
-    if (!mpAtlas->isImuInitialized())
+    // Localization mode creates no KeyFrames, so it uses the visual-only
+    // pose optimization (the inertial ones need the last KeyFrame).
+    if (!mpAtlas->isImuInitialized() || mbOnlyTracking)
         Optimizer::PoseOptimization(&mCurrentFrame);
     else
     {

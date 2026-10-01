@@ -183,6 +183,22 @@ public:
     std::vector<MapPoint*> GetAllMapPoints();
     std::vector<cv::KeyPoint> GetTrackedKeyPointsUn();
 
+    // Saves the whole Atlas to "<pathNoExt>.osa" while the system keeps
+    // running (pathNoExt may be absolute). Local Mapping is paused for the
+    // duration; the caller must make sure no Track*() call runs concurrently.
+    // Returns false (with a reason in err) if the active map has no
+    // KeyFrames yet or Local Mapping could not be paused.
+    bool SaveMap(const std::string &pathNoExt, std::string &err);
+
+    // Localization in a map loaded with System.LoadAtlasFromFile: makes the
+    // loaded map with the most KeyFrames the active one (dropping the empty
+    // map created at start-up) and switches to localization mode, so the map
+    // is never modified and every frame is matched against it (the first
+    // frames relocalize). Camera-only tracking, also for the IMU sensors.
+    // Call once, before the first Track*(). Returns false (with a reason in
+    // err) if no map was loaded or it has no KeyFrames.
+    bool LocalizeInLoadedMap(std::string &err);
+
     // For debugging
     double GetTimeFromIMUInit();
     bool isLost();
@@ -200,7 +216,7 @@ public:
 
 private:
 
-    void SaveAtlas(int type);
+    bool SaveAtlas(int type);
     bool LoadAtlas(int type);
 
     string CalculateCheckSum(string filename, int type);
@@ -251,6 +267,9 @@ private:
     std::mutex mMutexMode;
     bool mbActivateLocalizationMode;
     bool mbDeactivateLocalizationMode;
+
+    // True if the Atlas was loaded from System.LoadAtlasFromFile.
+    bool mbLoadedAtlas = false;
 
     // Shutdown flag
     bool mbShutDown;
