@@ -33,6 +33,7 @@
 
 #include <mutex>
 #include <chrono>
+#include <cmath>
 
 
 using namespace std;
@@ -1403,10 +1404,94 @@ bool Tracking::ParseIMUParamFile(cv::FileStorage &fSettings)
     if(mFastInit)
         cout << "Fast IMU initialization. Acceleration is not checked \n";
 
+        // Optional microgravity parameters. Defaults preserve standard ORB-SLAM3.
+    node = fSettings["IMU.microgravity"];
+    mMicrogravity = false;
+    if(!node.empty())
+    {
+        if(node.isInt())
+            mMicrogravity = node.operator int() != 0;
+        else
+        {
+            std::cerr << "*IMU.microgravity must be 0 or 1*" << std::endl;
+            b_miss_params = true;
+        }
+    }
+
+    node = fSettings["IMU.Gravity"];
+    mGravityMagnitude = 9.81f;
+    if(!node.empty())
+    {
+        if(node.isReal())
+            mGravityMagnitude = static_cast<float>(node.real());
+        else if(node.isInt())
+            mGravityMagnitude = static_cast<float>(node.operator int());
+        else
+        {
+            std::cerr << "*IMU.Gravity must be a number*" << std::endl;
+            b_miss_params = true;
+        }
+    }
+
+    // Default: reset in standard mode, keep the map in microgravity mode.
+    mResetOnLowMotion = !mMicrogravity;
+    node = fSettings["IMU.ResetOnLowMotion"];
+    if(!node.empty())
+    {
+        if(node.isInt())
+            mResetOnLowMotion = node.operator int() != 0;
+        else
+        {
+            std::cerr << "*IMU.ResetOnLowMotion must be 0 or 1*" << std::endl;
+            b_miss_params = true;
+        }
+    }
+
+    node = fSettings["IMU.RecentlyLostGraceTime"];
+    if(!node.empty())
+    {
+        if(node.isReal())
+            time_recently_lost = node.real();
+        else if(node.isInt())
+            time_recently_lost = node.operator int();
+        else
+        {
+            std::cerr << "*IMU.RecentlyLostGraceTime must be a number*" << std::endl;
+            b_miss_params = true;
+        }
+    }
+
+    if(mGravityMagnitude < 0.0f)
+    {
+        std::cerr << "*IMU.Gravity must not be negative*" << std::endl;
+        b_miss_params = true;
+    }
+
+    if(time_recently_lost <= 0.0)
+    {
+        std::cerr << "*IMU.RecentlyLostGraceTime must be positive*" << std::endl;
+        b_miss_params = true;
+    }
+
+    if(mMicrogravity && std::fabs(mGravityMagnitude) > 1e-6f)
+    {
+        std::cerr << "*Microgravity mode requires IMU.Gravity: 0.0*" << std::endl;
+        b_miss_params = true;
+    }
     if(b_miss_params)
     {
         return false;
     }
+
+    IMU::SetGravityValue(mGravityMagnitude);
+
+    cout << "IMU mode: "
+        << (mMicrogravity ? "microgravity" : "standard gravity") << endl;
+    cout << "IMU gravity magnitude: " << mGravityMagnitude << " m/s^2" << endl;
+    cout << "IMU reset on low motion: "
+        << (mResetOnLowMotion ? "true" : "false") << endl;
+    cout << "IMU recently-lost grace time: "
+        << time_recently_lost << " s" << endl;
 
     const float sf = sqrt(mImuFreq);
     cout << endl;
@@ -1745,6 +1830,16 @@ bool Tracking::PredictStateIMU()
 
     if(mbMapUpdated && mpLastKeyFrame)
     {
+        // A frame can arrive without a usable IMU interval (for example at
+        // a timestamp boundary during ROS playback).  Do not dereference a
+        // missing preintegration: TrackWithMotionModel() will use its visual
+        // motion-model fallback for this frame instead.
+        if(!mpImuPreintegratedFromLastKF)
+        {
+            cout << "TRACK: no keyframe IMU preintegration; using visual motion model" << endl;
+            return false;
+        }
+
         const Eigen::Vector3f twb1 = mpLastKeyFrame->GetImuPosition();
         const Eigen::Matrix3f Rwb1 = mpLastKeyFrame->GetImuRotation();
         const Eigen::Vector3f Vwb1 = mpLastKeyFrame->GetVelocity();
@@ -1763,6 +1858,14 @@ bool Tracking::PredictStateIMU()
     }
     else if(!mbMapUpdated)
     {
+        // See the corresponding guard above.  This pointer is null when no
+        // IMU sample interval was accumulated for the current frame.
+        if(!mCurrentFrame.mpImuPreintegratedFrame)
+        {
+            cout << "TRACK: no frame IMU preintegration; using visual motion model" << endl;
+            return false;
+        }
+
         const Eigen::Vector3f twb1 = mLastFrame.GetImuPosition();
         const Eigen::Matrix3f Rwb1 = mLastFrame.GetImuRotation();
         const Eigen::Vector3f Vwb1 = mLastFrame.GetVelocity();
@@ -1844,14 +1947,36 @@ void Tracking::Track()
 
                 if(mpAtlas->isImuInitialized())
                 {
-                    cout << "Timestamp jump detected. State set to LOST. Reseting IMU integration..." << endl;
-                    if(!pCurrentMap->GetIniertialBA2())
+                    if(mMicrogravity)
                     {
-                        mpSystem->ResetActiveMap();
+                        // A camera-stream gap must invalidate the IMU integration,
+                        // but it is not evidence that the visual map is invalid.
+                        // Keep the map and let the following frames relocalize.
+                        // In particular, do not discard an already completed BA2
+                        // solely because a simulator/transport timestamp jumped.
+                        unique_lock<mutex> lock(mMutexImuQueue);
+                        mlQueueImuData.clear();
+                        mbVelocity = false;
+                        mState = RECENTLY_LOST;
+                        mTimeStampLost = mCurrentFrame.mTimeStamp;
+                        // The caller returns below.  Without advancing this
+                        // timestamp baseline, every later frame still looks
+                        // like the same >1 s jump and tracking can never
+                        // resume.
+                        mLastFrame = Frame(mCurrentFrame);
+                        cout << "Microgravity: timestamp jump; keeping active map and entering RECENTLY_LOST" << endl;
                     }
                     else
                     {
-                        CreateMapInAtlas();
+                        cout << "Timestamp jump detected. State set to LOST. Reseting IMU integration..." << endl;
+                        if(!pCurrentMap->GetIniertialBA2())
+                        {
+                            mpSystem->ResetActiveMap();
+                        }
+                        else
+                        {
+                            CreateMapInAtlas();
+                        }
                     }
                 }
                 else
@@ -2166,8 +2291,16 @@ void Tracking::Track()
                 Verbose::PrintMess("Track lost for less than one second...", Verbose::VERBOSITY_NORMAL);
                 if(!pCurrentMap->isImuInitialized() || !pCurrentMap->GetIniertialBA2())
                 {
-                    cout << "IMU is not or recently initialized. Reseting active map..." << endl;
-                    mpSystem->ResetActiveMap();
+                    if(mMicrogravity)
+                    {
+                        cout << "Microgravity: IMU initialization incomplete; "
+                             << "entering RECENTLY_LOST without immediate map reset" << endl;
+                    }
+                    else
+                    {
+                        cout << "IMU is not or recently initialized. Reseting active map..." << endl;
+                        mpSystem->ResetActiveMap();
+                    }
                 }
 
                 mState=RECENTLY_LOST;
@@ -2884,13 +3017,15 @@ bool Tracking::TrackWithMotionModel()
     if (mpAtlas->isImuInitialized() && !mbOnlyTracking && (mCurrentFrame.mnId>mnLastRelocFrameId+mnFramesToResetIMU))
     {
         // Predict state with IMU if it is initialized and it doesnt need reset
-        PredictStateIMU();
-        return true;
+        if(PredictStateIMU())
+            return true;
+
+        // PredictStateIMU() can legitimately decline a frame that has no
+        // IMU preintegration.  Continue with visual tracking rather than
+        // treating that frame as an IMU prediction or terminating the node.
     }
-    else
-    {
-        mCurrentFrame.SetPose(mVelocity * mLastFrame.GetPose());
-    }
+
+    mCurrentFrame.SetPose(mVelocity * mLastFrame.GetPose());
 
 
 
@@ -3006,12 +3141,20 @@ bool Tracking::TrackLocalMap()
             if(!mbMapUpdated) //  && (mnMatchesInliers>30))
             {
                 Verbose::PrintMess("TLM: PoseInertialOptimizationLastFrame ", Verbose::VERBOSITY_DEBUG);
+                if(mMicrogravity)
+                    cout << "ZeroG: enter PoseInertialOptimizationLastFrame, frame=" << mCurrentFrame.mnId << endl;
                 inliers = Optimizer::PoseInertialOptimizationLastFrame(&mCurrentFrame); // , !mpLastKeyFrame->GetMap()->GetIniertialBA1());
+                if(mMicrogravity)
+                    cout << "ZeroG: leave PoseInertialOptimizationLastFrame, frame=" << mCurrentFrame.mnId << endl;
             }
             else
             {
                 Verbose::PrintMess("TLM: PoseInertialOptimizationLastKeyFrame ", Verbose::VERBOSITY_DEBUG);
+                if(mMicrogravity)
+                    cout << "ZeroG: enter PoseInertialOptimizationLastKeyFrame, frame=" << mCurrentFrame.mnId << endl;
                 inliers = Optimizer::PoseInertialOptimizationLastKeyFrame(&mCurrentFrame); // , !mpLastKeyFrame->GetMap()->GetIniertialBA1());
+                if(mMicrogravity)
+                    cout << "ZeroG: leave PoseInertialOptimizationLastKeyFrame, frame=" << mCurrentFrame.mnId << endl;
             }
         }
     }

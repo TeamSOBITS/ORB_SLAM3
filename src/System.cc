@@ -1326,6 +1326,26 @@ int System::GetTrackingState()
     return mTrackingState;
 }
 
+System::TrackingDiagnostics System::GetTrackingDiagnostics()
+{
+    TrackingDiagnostics diagnostics;
+    {
+        unique_lock<mutex> lock(mMutexState);
+        diagnostics.tracking_state = mTrackingState;
+    }
+
+    Map* pMap = mpAtlas->GetCurrentMap();
+    if(!pMap)
+        return diagnostics;
+
+    diagnostics.has_active_map = true;
+    diagnostics.map_id = pMap->GetId();
+    diagnostics.imu_initialized = pMap->isImuInitialized();
+    diagnostics.inertial_ba1 = pMap->GetIniertialBA1();
+    diagnostics.inertial_ba2 = pMap->GetIniertialBA2();
+    return diagnostics;
+}
+
 vector<MapPoint*> System::GetTrackedMapPoints()
 {
     unique_lock<mutex> lock(mMutexState);

@@ -29,6 +29,13 @@ namespace ORB_SLAM3
 namespace IMU
 {
 
+float GRAVITY_VALUE = 9.81f;
+
+void SetGravityValue(float gravity_mps2)
+{
+    GRAVITY_VALUE = gravity_mps2;
+}
+
 const float eps = 1e-4;
 
 Eigen::Matrix3f NormalizeRotation(const Eigen::Matrix3f &R){

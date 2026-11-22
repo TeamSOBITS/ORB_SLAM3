@@ -171,6 +171,25 @@ public:
     double t0IMU; // time-stamp of IMU initialization
     bool mFastInit = false;
 
+    // Int-Ball2 microgravity configuration.
+    bool mMicrogravity = false;
+    bool mResetOnLowMotion = true;
+    float mGravityMagnitude = 9.81f;
+
+    bool IsMicrogravity() const
+    {
+        return mMicrogravity;
+    }
+
+    bool ResetOnLowMotion() const
+    {
+        return mResetOnLowMotion;
+    }
+
+    float GravityMagnitude() const
+    {
+        return mGravityMagnitude;
+    }
 
     vector<MapPoint*> GetLocalMapMPS();
 

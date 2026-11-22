@@ -41,7 +41,9 @@ namespace IMU
 {
 
 // Int-Ball2 (ISS microgravity): original value 9.81, see ImuTypes.h.orig
-const float GRAVITY_VALUE=0.0;
+// const float GRAVITY_VALUE=0.0;
+extern float GRAVITY_VALUE;
+void SetGravityValue(float gravity_mps2);
 
 //IMU measurement (gyro, accelerometer and timestamp)
 class Point

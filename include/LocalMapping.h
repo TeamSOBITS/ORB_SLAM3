@@ -180,6 +180,7 @@ protected:
     std::mutex mMutexAccept;
 
     void InitializeIMU(float priorG = 1e2, float priorA = 1e6, bool bFirst = false);
+    void InitializeIMUZeroG();
     void ScaleRefinement();
 
     bool bInitializing;
@@ -189,6 +190,8 @@ protected:
     int mNumKFCulling;
 
     float mTinit;
+
+    bool mbLowMotionWarningPrinted;
 
     int countRefinement;
 

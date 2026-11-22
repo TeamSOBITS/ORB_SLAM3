@@ -2382,7 +2382,28 @@ int Optimizer::OptimizeSim3(KeyFrame *pKF1, KeyFrame *pKF2, vector<MapPoint *> &
 
 void Optimizer::LocalInertialBA(KeyFrame *pKF, bool *pbStopFlag, Map *pMap, int& num_fixedKF, int& num_OptKF, int& num_MPs, int& num_edges, bool bLarge, bool bRecInit)
 {
+    // A local inertial BA must never mix KeyFrames from different Atlas maps.
+    // In microgravity experiments this guard lets the caller keep visual
+    // tracking and report the invalid work item instead of dereferencing an
+    // inconsistent optimisation graph.  It does not use simulator truth or
+    // fabricate an inertial state.
+    num_fixedKF = 0;
+    num_OptKF = 0;
+    num_MPs = 0;
+    num_edges = 0;
+    if(!pKF || !pMap)
+    {
+        cerr << "ZeroGTrace: LocalInertialBA skipped: null keyframe/map" << endl;
+        return;
+    }
+
     Map* pCurrentMap = pKF->GetMap();
+    if(!pCurrentMap || pCurrentMap != pMap)
+    {
+        cerr << "ZeroGTrace: LocalInertialBA skipped: keyframe/map mismatch, kf="
+             << pKF->mnId << endl;
+        return;
+    }
 
     int maxOpt=10;
     int opt_it=10;
@@ -4490,6 +4511,22 @@ void Optimizer::MergeInertialBA(KeyFrame* pCurrKF, KeyFrame* pMergeKF, bool *pbS
 
 int Optimizer::PoseInertialOptimizationLastKeyFrame(Frame *pFrame, bool bRecInit)
 {
+    if(!pFrame)
+    {
+        cerr << "ZeroGTrace: PoseInertialOptimizationLastKeyFrame skipped: null frame" << endl;
+        return 0;
+    }
+
+    // A frame without an IMU interval cannot form an inertial edge.  Keep
+    // tracking with the visual pose optimizer for this frame; a later frame
+    // with a valid IMU preintegration can resume inertial optimization.
+    if(!pFrame->mpImuPreintegrated)
+    {
+        cerr << "ZeroGTrace: PoseInertialOptimizationLastKeyFrame skipped: "
+             << "missing IMU preintegration" << endl;
+        return PoseOptimization(pFrame);
+    }
+
     g2o::SparseOptimizer optimizer;
     g2o::BlockSolverX::LinearSolverType * linearSolver;
 
@@ -4874,6 +4911,27 @@ int Optimizer::PoseInertialOptimizationLastKeyFrame(Frame *pFrame, bool bRecInit
 
 int Optimizer::PoseInertialOptimizationLastFrame(Frame *pFrame, bool bRecInit)
 {
+    if(!pFrame)
+    {
+        cerr << "ZeroGTrace: PoseInertialOptimizationLastFrame skipped: null frame" << endl;
+        return 0;
+    }
+
+    // The current-frame IMU interval is absent for some replay timestamp
+    // boundaries.  All four objects below are dereferenced while building
+    // the inertial/prior edges, so do not enter g2o with an incomplete
+    // inertial chain.  This is a visual-only fallback for this frame, not a
+    // truth-based correction and not a global IMU disable.
+    if(!pFrame->mpPrevFrame ||
+       !pFrame->mpImuPreintegratedFrame ||
+       !pFrame->mpImuPreintegrated ||
+       !pFrame->mpPrevFrame->mpcpi)
+    {
+        cerr << "ZeroGTrace: PoseInertialOptimizationLastFrame skipped: "
+             << "incomplete IMU preintegration chain" << endl;
+        return PoseOptimization(pFrame);
+    }
+
     g2o::SparseOptimizer optimizer;
     g2o::BlockSolverX::LinearSolverType * linearSolver;
 

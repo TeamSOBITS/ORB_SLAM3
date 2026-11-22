@@ -176,6 +176,22 @@ public:
     int GetTrackingState();
     std::vector<MapPoint*> GetTrackedMapPoints();
 
+    // Snapshot used by external diagnostic recorders.  These fields describe
+    // the current SLAM state only; no simulator truth is read or used.
+    struct TrackingDiagnostics
+    {
+        // Keep this numeric default independent of Tracking.h: System.h is
+        // included from headers that participate in a Tracking/Viewer cycle.
+        // Tracking::SYSTEM_NOT_READY is defined as -1.
+        int tracking_state = -1;
+        bool has_active_map = false;
+        unsigned long map_id = 0;
+        bool imu_initialized = false;
+        bool inertial_ba1 = false;
+        bool inertial_ba2 = false;
+    };
+    TrackingDiagnostics GetTrackingDiagnostics();
+
     // Returns a thread-safe snapshot of every MapPoint (bad ones included; the
     // ROS2 wrapper filters isBad() itself) in the *active* Atlas map. This is
     // the same full set Pangolin's Map Viewer draws, unlike

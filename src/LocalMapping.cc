@@ -26,6 +26,8 @@
 
 #include<mutex>
 #include<chrono>
+#include <algorithm>
+#include <cmath>
 
 namespace ORB_SLAM3
 {
@@ -40,6 +42,8 @@ LocalMapping::LocalMapping(System* pSys, Atlas *pAtlas, const float bMonocular, 
     mbBadImu = false;
 
     mTinit = 0.f;
+    mbLowMotionWarningPrinted = false;
+
 
     mNumLM = 0;
     mNumKFCulling=0;
@@ -128,25 +132,40 @@ void LocalMapping::Run()
 
                     if(mbInertial && mpCurrentKeyFrame->GetMap()->isImuInitialized())
                     {
-                        float dist = (mpCurrentKeyFrame->mPrevKF->GetCameraCenter() - mpCurrentKeyFrame->GetCameraCenter()).norm() +
-                                (mpCurrentKeyFrame->mPrevKF->mPrevKF->GetCameraCenter() - mpCurrentKeyFrame->mPrevKF->GetCameraCenter()).norm();
+                        float dist = 0.f;
+                        if(mpCurrentKeyFrame->mPrevKF && mpCurrentKeyFrame->mPrevKF->mPrevKF)
+                            dist = (mpCurrentKeyFrame->mPrevKF->GetCameraCenter() - mpCurrentKeyFrame->GetCameraCenter()).norm() +
+                                   (mpCurrentKeyFrame->mPrevKF->mPrevKF->GetCameraCenter() - mpCurrentKeyFrame->mPrevKF->GetCameraCenter()).norm();
 
                         if(dist>0.05)
                             mTinit += mpCurrentKeyFrame->mTimeStamp - mpCurrentKeyFrame->mPrevKF->mTimeStamp;
                         if(!mpCurrentKeyFrame->GetMap()->GetIniertialBA2())
                         {
-                            if((mTinit<10.f) && (dist<0.02))
+                            if((mTinit < 10.f) && (dist < 0.02f))
                             {
-                                cout << "Not enough motion for initializing. Reseting..." << endl;
-                                unique_lock<mutex> lock(mMutexReset);
-                                mbResetRequestedActiveMap = true;
-                                mpMapToReset = mpCurrentKeyFrame->GetMap();
-                                mbBadImu = true;
+                                if(mpTracker->ResetOnLowMotion())
+                                {
+                                    cout << "Not enough motion for initializing. Reseting..." << endl;
+                                    unique_lock<mutex> lock(mMutexReset);
+                                    mbResetRequestedActiveMap = true;
+                                    mpMapToReset = mpCurrentKeyFrame->GetMap();
+                                    mbBadImu = true;
+                                }
+                                else if(!mbLowMotionWarningPrinted)
+                                {
+                                    cout << "Microgravity: low motion detected; keeping map "
+                                         << "and continuing local inertial BA" << endl;
+                                    mbLowMotionWarningPrinted = true;
+                                }
                             }
                         }
 
                         bool bLarge = ((mpTracker->GetMatchesInliers()>75)&&mbMonocular)||((mpTracker->GetMatchesInliers()>100)&&!mbMonocular);
+                        if(mpTracker->IsMicrogravity())
+                            cout << "ZeroG: enter LocalInertialBA, kf=" << mpCurrentKeyFrame->mnId << endl;
                         Optimizer::LocalInertialBA(mpCurrentKeyFrame, &mbAbortBA, mpCurrentKeyFrame->GetMap(),num_FixedKF_BA,num_OptKF_BA,num_MPs_BA,num_edges_BA, bLarge, !mpCurrentKeyFrame->GetMap()->GetIniertialBA2());
+                        if(mpTracker->IsMicrogravity())
+                            cout << "ZeroG: leave LocalInertialBA, kf=" << mpCurrentKeyFrame->mnId << endl;
                         b_doneLBA = true;
                     }
                     else
@@ -197,7 +216,7 @@ void LocalMapping::Run()
                 vdKFCulling_ms.push_back(timeKFCulling_ms);
 #endif
 
-                if ((mTinit<50.0f) && mbInertial)
+                if ((mTinit<50.0f) && mbInertial && !mpTracker->IsMicrogravity())
                 {
                     if(mpCurrentKeyFrame->GetMap()->isImuInitialized() && mpTracker->mState==Tracking::OK) // Enter here everytime local-mapping is called
                     {
@@ -1113,6 +1132,7 @@ void LocalMapping::ResetIfRequested()
 
             // Inertial parameters
             mTinit = 0.f;
+            mbLowMotionWarningPrinted = false;
             mbNotBA2 = true;
             mbNotBA1 = true;
             mbBadImu=false;
@@ -1130,6 +1150,7 @@ void LocalMapping::ResetIfRequested()
 
             // Inertial parameters
             mTinit = 0.f;
+            mbLowMotionWarningPrinted = false;
             mbNotBA2 = true;
             mbNotBA1 = true;
             mbBadImu=false;
@@ -1170,10 +1191,111 @@ bool LocalMapping::isFinished()
     return mbFinished;
 }
 
+void LocalMapping::InitializeIMUZeroG()
+{
+    if(mbResetRequested || mpAtlas->isImuInitialized() || mbMonocular)
+        return;
+
+    cout << "ZeroG: enter InitializeIMUZeroG, kf=" << mpCurrentKeyFrame->mnId << endl;
+
+    vector<KeyFrame*> keyframes;
+    for(KeyFrame* pKF = mpCurrentKeyFrame; pKF; pKF = pKF->mPrevKF)
+        keyframes.push_back(pKF);
+    std::reverse(keyframes.begin(), keyframes.end());
+
+    if(keyframes.size() < 10 ||
+       mpCurrentKeyFrame->mTimeStamp - keyframes.front()->mTimeStamp < 1.0)
+        return;
+
+    // Every temporal link must be usable: LocalInertialBA assumes a
+    // continuous IMU chain once the map is marked initialized.
+    size_t validLinks = 0;
+    size_t invalidLinks = 0;
+    vector<Eigen::Vector3f> velocities(keyframes.size(), Eigen::Vector3f::Zero());
+    for(size_t i = 1; i < keyframes.size(); ++i)
+    {
+        KeyFrame* pKF = keyframes[i];
+        KeyFrame* pPrev = keyframes[i - 1];
+        const IMU::Preintegrated* pInt = pKF->mpImuPreintegrated;
+        if(pKF->mPrevKF != pPrev || pKF->isBad() ||
+           pKF->GetMap() != mpCurrentKeyFrame->GetMap() ||
+           !pInt || !std::isfinite(pInt->dT) || pInt->dT <= 1e-6f ||
+           !pInt->C.allFinite() || pInt->C.diagonal().minCoeff() <= 0.f)
+        {
+            ++invalidLinks;
+            continue;
+        }
+
+        const Eigen::Vector3f position = pKF->GetImuPosition();
+        const Eigen::Vector3f previousPosition = pPrev->GetImuPosition();
+        if(!position.allFinite() || !previousPosition.allFinite())
+        {
+            ++invalidLinks;
+            continue;
+        }
+
+        velocities[i] = (position - previousPosition) / pInt->dT;
+        if(!velocities[i].allFinite())
+        {
+            ++invalidLinks;
+            continue;
+        }
+        ++validLinks;
+    }
+
+    const Frame& lastFrame = mpTracker->mLastFrame;
+    const Frame& currentFrame = mpTracker->mCurrentFrame;
+    if(invalidLinks || validLinks != keyframes.size() - 1 ||
+       !lastFrame.mpLastKeyFrame ||
+       (lastFrame.mnId != lastFrame.mpLastKeyFrame->mnFrameId &&
+        !lastFrame.mpImuPreintegrated) ||
+       (currentFrame.mpImuPreintegrated && !currentFrame.mpLastKeyFrame))
+    {
+        cout << "ZeroG: defer IMU initialization, valid_links=" << validLinks
+             << ", invalid_links=" << invalidLinks << endl;
+        return;
+    }
+
+    const IMU::Bias initialBias(0, 0, 0, 0, 0, 0);
+    velocities[0] = velocities[1];
+    bInitializing = true;
+    {
+        unique_lock<mutex> lock(mpCurrentKeyFrame->GetMap()->mMutexMapUpdate);
+        for(size_t i = 0; i < keyframes.size(); ++i)
+        {
+            keyframes[i]->SetVelocity(velocities[i]);
+            keyframes[i]->SetNewBias(initialBias);
+            // The first KF anchors the temporal chain; later KFs have valid
+            // IMU preintegrations to their predecessor.
+            keyframes[i]->bImu = true;
+        }
+    }
+
+    mRwg = Eigen::Matrix3d::Identity();
+    mScale = 1.0;
+    mFirstTs = keyframes.front()->mTimeStamp;
+    mTinit = mpCurrentKeyFrame->mTimeStamp - mFirstTs;
+    mInitTime = mpTracker->mLastFrame.mTimeStamp - mFirstTs;
+
+    mpTracker->UpdateFrameIMU(1.0f, initialBias, mpCurrentKeyFrame);
+    mpAtlas->SetImuInitialized();
+    mpTracker->t0IMU = mpTracker->mCurrentFrame.mTimeStamp;
+    mpCurrentKeyFrame->GetMap()->IncreaseChangeIndex();
+    bInitializing = false;
+    cout << "ZeroG: leave InitializeIMUZeroG, success, valid_links="
+         << validLinks << ", invalid_links=" << invalidLinks << endl;
+}
+
 void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
 {
     if (mbResetRequested)
         return;
+
+    if(mpTracker->IsMicrogravity())
+    {
+        InitializeIMUZeroG();
+        return;
+    }
 
     float minTime;
     int nMinKF;
@@ -1223,34 +1345,90 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
     IMU::Bias b(0,0,0,0,0,0);
 
     // Compute and KF velocities mRwg estimation
+    // if (!mpCurrentKeyFrame->GetMap()->isImuInitialized())
+    // {
+    //     Eigen::Matrix3f Rwg;
+    //     Eigen::Vector3f dirG;
+    //     dirG.setZero();
+    //     for(vector<KeyFrame*>::iterator itKF = vpKF.begin(); itKF!=vpKF.end(); itKF++)
+    //     {
+    //         if (!(*itKF)->mpImuPreintegrated)
+    //             continue;
+    //         if (!(*itKF)->mPrevKF)
+    //             continue;
+
+    //         dirG -= (*itKF)->mPrevKF->GetImuRotation() * (*itKF)->mpImuPreintegrated->GetUpdatedDeltaVelocity();
+    //         Eigen::Vector3f _vel = ((*itKF)->GetImuPosition() - (*itKF)->mPrevKF->GetImuPosition())/(*itKF)->mpImuPreintegrated->dT;
+    //         (*itKF)->SetVelocity(_vel);
+    //         (*itKF)->mPrevKF->SetVelocity(_vel);
+    //     }
+
+    //     dirG = dirG/dirG.norm();
+    //     Eigen::Vector3f gI(0.0f, 0.0f, -1.0f);
+    //     Eigen::Vector3f v = gI.cross(dirG);
+    //     const float nv = v.norm();
+    //     const float cosg = gI.dot(dirG);
+    //     const float ang = acos(cosg);
+    //     Eigen::Vector3f vzg = v*ang/nv;
+    //     Rwg = Sophus::SO3f::exp(vzg).matrix();
+    //     mRwg = Rwg.cast<double>();
+    //     mTinit = mpCurrentKeyFrame->mTimeStamp-mFirstTs;
+    // }
+
+    // Compute keyframe velocities. Estimate gravity direction only in
+    // standard-gravity mode.
     if (!mpCurrentKeyFrame->GetMap()->isImuInitialized())
     {
-        Eigen::Matrix3f Rwg;
-        Eigen::Vector3f dirG;
-        dirG.setZero();
-        for(vector<KeyFrame*>::iterator itKF = vpKF.begin(); itKF!=vpKF.end(); itKF++)
+        Eigen::Vector3f dirG = Eigen::Vector3f::Zero();
+
+        for(vector<KeyFrame*>::iterator itKF = vpKF.begin();
+            itKF != vpKF.end(); ++itKF)
         {
-            if (!(*itKF)->mpImuPreintegrated)
-                continue;
-            if (!(*itKF)->mPrevKF)
+            KeyFrame* pKF = *itKF;
+            if(!pKF->mpImuPreintegrated || !pKF->mPrevKF)
                 continue;
 
-            dirG -= (*itKF)->mPrevKF->GetImuRotation() * (*itKF)->mpImuPreintegrated->GetUpdatedDeltaVelocity();
-            Eigen::Vector3f _vel = ((*itKF)->GetImuPosition() - (*itKF)->mPrevKF->GetImuPosition())/(*itKF)->mpImuPreintegrated->dT;
-            (*itKF)->SetVelocity(_vel);
-            (*itKF)->mPrevKF->SetVelocity(_vel);
+            const float dt = pKF->mpImuPreintegrated->dT;
+            if(dt <= 1e-6f || !std::isfinite(dt))
+                continue;
+
+            if(!mpTracker->IsMicrogravity())
+            {
+                dirG -= pKF->mPrevKF->GetImuRotation() *
+                        pKF->mpImuPreintegrated->GetUpdatedDeltaVelocity();
+            }
+
+            const Eigen::Vector3f vel =
+                (pKF->GetImuPosition() - pKF->mPrevKF->GetImuPosition()) / dt;
+            pKF->SetVelocity(vel);
+            pKF->mPrevKF->SetVelocity(vel);
         }
 
-        dirG = dirG/dirG.norm();
-        Eigen::Vector3f gI(0.0f, 0.0f, -1.0f);
-        Eigen::Vector3f v = gI.cross(dirG);
-        const float nv = v.norm();
-        const float cosg = gI.dot(dirG);
-        const float ang = acos(cosg);
-        Eigen::Vector3f vzg = v*ang/nv;
-        Rwg = Sophus::SO3f::exp(vzg).matrix();
-        mRwg = Rwg.cast<double>();
-        mTinit = mpCurrentKeyFrame->mTimeStamp-mFirstTs;
+        if(mpTracker->IsMicrogravity())
+        {
+            // There is no observable gravity direction in microgravity.
+            mRwg = Eigen::Matrix3d::Identity();
+            cout << "Microgravity IMU init: Rwg=Identity" << endl;
+        }
+        else
+        {
+            const float dirGNorm = dirG.norm();
+            if(!std::isfinite(dirGNorm) || dirGNorm < 1e-6f)
+            {
+                cout << "IMU initialization deferred: gravity direction "
+                     << "is not observable" << endl;
+                bInitializing = false;
+                return;
+            }
+
+            dirG /= dirGNorm;
+            const Eigen::Vector3f gI(0.0f, 0.0f, -1.0f);
+            const Eigen::Quaternionf qwg =
+                Eigen::Quaternionf::FromTwoVectors(gI, dirG);
+            mRwg = qwg.toRotationMatrix().cast<double>();
+        }
+
+        mTinit = mpCurrentKeyFrame->mTimeStamp - mFirstTs;
     }
     else
     {
