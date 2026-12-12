@@ -2,13 +2,14 @@
 
 [日本語](README.md) | [English](README_en.md)
 
-A fork of [UZ-SLAMLab/ORB_SLAM3](https://github.com/UZ-SLAMLab/ORB_SLAM3). It includes `System::GetAllMapPoints()` and `System::SaveMap()`, which are used by the [ORB_SLAM3_ROS2 wrapper](https://github.com/TeamSOBITS/ORB_SLAM_ROS2).
+A fork of [UZ-SLAMLab/ORB_SLAM3](https://github.com/UZ-SLAMLab/ORB_SLAM3).
+The [ROS 2 wrapper](https://github.com/TeamSOBITS/ORB_SLAM_ROS2) uses its added `System::GetAllMapPoints()` and `System::SaveMap()` APIs.
 
 ## Contents
 
 - [Repository layout](#repository-layout)
 - [Requirements](#requirements)
-- [Setup](#setup)
+- [Installation](#installation)
 
 ### Repository layout
 
@@ -34,17 +35,34 @@ The build creates `build/`, `lib/libORB_SLAM3.so`, and `Vocabulary/ORBvoc.txt`.
 | OS | Ubuntu 22.04 |
 | Build libraries | OpenCV 4.2 or newer, Eigen3 3.1 or newer, Pangolin |
 
-## Setup
+## Installation
 
-Install the [upstream ORB-SLAM3 prerequisites](https://github.com/UZ-SLAMLab/ORB_SLAM3#1-prerequisites), then clone the `main` branch of this fork.
+First, install the [ORB-SLAM3 prerequisites](https://github.com/UZ-SLAMLab/ORB_SLAM3#1-prerequisites).
+
+Go to your home directory.
 
 ```bash
 cd ~
+```
+
+Clone the core's `main` branch.
+
+```bash
 git clone -b main https://github.com/TeamSOBITS/ORB_SLAM3.git
+```
+
+Enter the core directory.
+
+```bash
 cd ORB_SLAM3
+```
+
+Build the core.
+
+```bash
 ./build.sh
 ```
 
-`build.sh` builds the Thirdparty libraries and ORB-SLAM3 and extracts `Vocabulary/ORBvoc.txt`. Confirm that `lib/libORB_SLAM3.so` exists when it finishes.
+`build.sh` builds the core and extracts the vocabulary. Check that `lib/libORB_SLAM3.so` exists.
 
 See the [ORB_SLAM3_ROS2 README](https://github.com/TeamSOBITS/ORB_SLAM_ROS2/blob/main/README_en.md) for wrapper installation and launch commands.

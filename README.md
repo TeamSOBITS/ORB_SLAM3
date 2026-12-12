@@ -5,13 +5,13 @@
 ## 概要
 
 ORB-SLAM3の本体です。
-ROS 2ラッパー[ORB_SLAM3_ROS2](https://github.com/TeamSOBITS/ORB_SLAM_ROS2)で使用する`System::GetAllMapPoints()`と`System::SaveMap()`を含みます。
+[ROS 2ラッパー](https://github.com/TeamSOBITS/ORB_SLAM_ROS2)が使う`System::GetAllMapPoints()`と`System::SaveMap()`を含みます。
 
 ## 目次
 
 - [パッケージ構成](#パッケージ構成)
 - [動作環境](#動作環境)
-- [セットアップ](#セットアップ)
+- [インストール方法](#インストール方法)
 
 ### パッケージ構成
 
@@ -37,27 +37,34 @@ ORB_SLAM3/                       # ORB-SLAM3本体のリポジトリ
 | OS | Ubuntu 22.04(Jammy Jellyfish) |
 | ビルドに必要なライブラリ | OpenCV 4.2以降、Eigen3 3.1以降、Pangolin |
 
-## セットアップ
+## インストール方法
 
-元の[ORB-SLAM3の依存ライブラリ](https://github.com/UZ-SLAMLab/ORB_SLAM3#1-prerequisites)を用意してから、このリポジトリの`main`ブランチを取得します。
+先に[ORB-SLAM3の依存ライブラリ](https://github.com/UZ-SLAMLab/ORB_SLAM3#1-prerequisites)を用意します。
 
-colcon_wsの外に移動
+ホームディレクトリへ移動します。
+
 ```bash
 cd ~
 ```
-パッケージをクローンする
+
+本体の`main`ブランチを取得します。
+
 ```sh
 git clone -b main https://github.com/TeamSOBITS/ORB_SLAM3.git
 ```
-パッケージ内に移動
+
+本体のディレクトリへ移動します。
+
 ```sh
 cd ORB_SLAM3
 ```
-ビルドを行う
+
+本体をビルドします。
+
 ```sh
 ./build.sh
 ```
 
-`build.sh`はThirdpartyライブラリとORB-SLAM3本体をビルドし、`Vocabulary/ORBvoc.txt`を展開します。完了後、`lib/libORB_SLAM3.so`があることを確認してください。
+`build.sh`は本体をビルドし、Vocabularyを展開します。完了後に`lib/libORB_SLAM3.so`を確認します。
 
 ROS 2ラッパーの導入と起動方法は[ORB_SLAM3_ROS2のREADME](https://github.com/TeamSOBITS/ORB_SLAM_ROS2#readme)を参照してください。
