@@ -7,6 +7,8 @@
 ORB-SLAM3の本体です。
 [ROS 2ラッパー](https://github.com/TeamSOBITS/ORB_SLAM_ROS2)が使う`System::GetAllMapPoints()`と`System::SaveMap()`を含みます。
 
+<img src="Screencast%20from%202026-09-13%2016-55-33.gif" alt="ORB-SLAM3の動作例" width="800">
+
 ## 目次
 
 - [パッケージ構成](#パッケージ構成)
