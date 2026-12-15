@@ -5,7 +5,7 @@
 A fork of [UZ-SLAMLab/ORB_SLAM3](https://github.com/UZ-SLAMLab/ORB_SLAM3).
 The [ROS 2 wrapper](https://github.com/TeamSOBITS/ORB_SLAM_ROS2) uses its added `System::GetAllMapPoints()` and `System::SaveMap()` APIs.
 
-<img src="Screencast%20from%202026-09-13%2016-55-33.gif" alt="ORB-SLAM3 demonstration" width="800">
+<img src="Screencast%20from%202026-09-13%2016-55-33.gif" alt="ORB-SLAM3 demonstration" width="600">
 
 ## Contents
 
