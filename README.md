@@ -14,6 +14,7 @@ ORB-SLAM3の本体です。
 - [パッケージ構成](#パッケージ構成)
 - [動作環境](#動作環境)
 - [インストール方法](#インストール方法)
+- [参考文献](#参考文献)
 
 ### パッケージ構成
 
@@ -70,3 +71,7 @@ cd ORB_SLAM3
 `build.sh`は本体をビルドし、Vocabularyを展開します。完了後に`lib/libORB_SLAM3.so`を確認します。
 
 ROS 2ラッパーの導入と起動方法は[ORB_SLAM3_ROS2のREADME](https://github.com/TeamSOBITS/ORB_SLAM_ROS2#readme)を参照してください。
+
+## 参考文献
+
+- 元リポジトリ：[UZ-SLAMLab/ORB_SLAM3](https://github.com/UZ-SLAMLab/ORB_SLAM3.git)

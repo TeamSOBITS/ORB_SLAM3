@@ -12,6 +12,7 @@ The [ROS 2 wrapper](https://github.com/TeamSOBITS/ORB_SLAM_ROS2) uses its added 
 - [Repository layout](#repository-layout)
 - [Requirements](#requirements)
 - [Installation](#installation)
+- [References](#references)
 
 ### Repository layout
 
@@ -68,3 +69,7 @@ Build the core.
 `build.sh` builds the core and extracts the vocabulary. Check that `lib/libORB_SLAM3.so` exists.
 
 See the [ORB_SLAM3_ROS2 README](https://github.com/TeamSOBITS/ORB_SLAM_ROS2/blob/main/README_en.md) for wrapper installation and launch commands.
+
+## References
+
+- Original repository: [UZ-SLAMLab/ORB_SLAM3](https://github.com/UZ-SLAMLab/ORB_SLAM3.git)
