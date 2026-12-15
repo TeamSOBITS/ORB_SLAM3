@@ -5,7 +5,7 @@
 ## 概要
 
 ORB-SLAM3の本体です。
-[ROS 2ラッパー](https://github.com/TeamSOBITS/ORB_SLAM_ROS2)が使う`System::GetAllMapPoints()`と`System::SaveMap()`を含みます。
+[ROS 2ラッパー](https://github.com/TeamSOBITS/ORB_SLAM3_ROS2)が使う`System::GetAllMapPoints()`と`System::SaveMap()`を含みます。
 
 <img src="Screencast%20from%202026-09-13%2016-55-33.gif" alt="ORB-SLAM3の動作例" width="600">
 
@@ -70,7 +70,7 @@ cd ORB_SLAM3
 
 `build.sh`は本体をビルドし、Vocabularyを展開します。完了後に`lib/libORB_SLAM3.so`を確認します。
 
-ROS 2ラッパーの導入と起動方法は[ORB_SLAM3_ROS2のREADME](https://github.com/TeamSOBITS/ORB_SLAM_ROS2#readme)を参照してください。
+ROS 2ラッパーの導入と起動方法は[ORB_SLAM3_ROS2のREADME](https://github.com/TeamSOBITS/ORB_SLAM3_ROS2#readme)を参照してください。
 
 ## 参考文献
 
